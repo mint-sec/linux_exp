@@ -1,0 +1,34 @@
+# ---------- 编译产物 ----------
+*.o
+*.d
+*.a
+*.so
+server/exp6_server
+client/exp6_client
+tests/*_test
+tests/*_asan
+tests/tmp/
+
+# ---------- 运行时数据（阶段四起产生，不入库） ----------
+data/*
+!data/.gitkeep
+files/*
+!files/.gitkeep
+
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+gui/__pycache__/
+
+# ---------- 编辑器 / 系统 ----------
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# ---------- GUI 下载目录 ----------
+gui/downloads/
+# ---------- 测试临时 ----------
+tests/payload.bin
+tests/bridge_download.bin
