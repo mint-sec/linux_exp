@@ -75,6 +75,15 @@ int exp6_reply_err(struct conn_ctx *c, const char *code, const char *detail);
 /* 未登录则回 NOT_LOGGED_IN 并返回 -1，已登录返回 0 */
 int exp6_require_login(struct conn_ctx *c);
 
+/* ---------------- 在线会话表 ----------------
+ * 同一账号在同一时刻只允许一个有效会话。
+ * 连接断开（Worker 退出）或主动 LOGOUT 时必须调用 online_release()。
+ * 返回 0 成功；-1 该账号已在线；-2 会话表已满。
+ */
+int  online_register(const char *user, int cid, const char *peer);
+void online_release(const char *user);
+int  online_count(void);
+
 /* ---------------- 服务端生命周期 ---------------- */
 int            server_run(const struct server_config *cfg);
 const char    *server_files_dir(void);

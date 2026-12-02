@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <pthread.h>
 #include <sys/types.h>
@@ -34,6 +35,98 @@ static int             g_cid_seq = 0;
 const char *server_files_dir(void) { return g_files_dir; }
 const char *server_data_dir(void)  { return g_data_dir; }
 unsigned short server_listen_port(void) { return g_port; }
+
+/* ============================================================
+ * 在线会话表
+ *
+ * 原来的实现只有一个 g_online 计数，谁登录过完全没记录，
+ * 所以同一账号可以从任意多个终端同时登录。
+ * 这里补一张真正的表：检查“该账号是否已有会话”与“登记新会话”
+ * 必须在同一次加锁内完成，否则两个并发登录会同时通过检查。
+ * ============================================================ */
+
+struct online_slot {
+    int    used;
+    int    cid;
+    char   user[EXP6_USER_MAX + 1];
+    char   peer[64];
+    time_t since;
+};
+
+static struct online_slot g_sessions[EXP6_MAX_CONN];
+
+int online_register(const char *user, int cid, const char *peer)
+{
+    int i;
+    int slot = -1;
+    int rc = 0;
+
+    if (user == NULL || user[0] == '\0') {
+        return -1;
+    }
+
+    pthread_mutex_lock(&g_online_mutex);
+
+    for (i = 0; i < EXP6_MAX_CONN; i++) {
+        if (g_sessions[i].used && strcmp(g_sessions[i].user, user) == 0) {
+            rc = -1;                    /* 该账号已有有效会话 */
+            break;
+        }
+        if (!g_sessions[i].used && slot < 0) {
+            slot = i;
+        }
+    }
+
+    if (rc == 0) {
+        if (slot < 0) {
+            rc = -2;                    /* 会话表已满 */
+        } else {
+            g_sessions[slot].used = 1;
+            g_sessions[slot].cid  = cid;
+            g_sessions[slot].since = time(NULL);
+            snprintf(g_sessions[slot].user, sizeof g_sessions[slot].user,
+                     "%s", user);
+            snprintf(g_sessions[slot].peer, sizeof g_sessions[slot].peer,
+                     "%s", (peer == NULL) ? "-" : peer);
+        }
+    }
+
+    pthread_mutex_unlock(&g_online_mutex);
+    return rc;
+}
+
+void online_release(const char *user)
+{
+    int i;
+
+    if (user == NULL) {
+        return;
+    }
+    pthread_mutex_lock(&g_online_mutex);
+    for (i = 0; i < EXP6_MAX_CONN; i++) {
+        if (g_sessions[i].used && strcmp(g_sessions[i].user, user) == 0) {
+            g_sessions[i].used = 0;
+            g_sessions[i].user[0] = '\0';
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_online_mutex);
+}
+
+int online_count(void)
+{
+    int i;
+    int n = 0;
+
+    pthread_mutex_lock(&g_online_mutex);
+    for (i = 0; i < EXP6_MAX_CONN; i++) {
+        if (g_sessions[i].used) {
+            n++;
+        }
+    }
+    pthread_mutex_unlock(&g_online_mutex);
+    return n;
+}
 
 /* ---------------- 发送辅助 ---------------- */
 
@@ -248,6 +341,13 @@ static void *worker_main(void *arg)
 
     free(payload);
     ctx_release(c);
+
+    /* 连接一旦结束就释放该账号的会话，否则用户要等到超时才
+     * 能在别的终端重新登录。online_release 自己加锁，不能放在
+     * 下面 g_online_mutex 的临界区里，否则自锁。 */
+    if (c->logged_in) {
+        online_release(c->user);
+    }
 
     pthread_mutex_lock(&g_online_mutex);
     g_online--;
