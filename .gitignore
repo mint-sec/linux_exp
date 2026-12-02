@@ -1,0 +1,32 @@
+﻿# ================= 通用 =================
+*.o
+*.a
+*.so
+*.d
+*.exe
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+
+# ================= 实验五 可执行文件 =================
+# 源码都在，make 即可重建，不必入库
+exp5/ipc_init
+exp5/sender
+exp5/receiver
+exp5/07_ring_test
+exp5/08_no_sync_demo
+exp5/_archive/legacy_demos/01_create
+exp5/_archive/legacy_demos/02_read
+exp5/_archive/legacy_demos/03_del
+exp5/_archive/legacy_demos/04_sem_init
+exp5/_archive/legacy_demos/05_block_test
+exp5/_archive/legacy_demos/06_sem_demo
