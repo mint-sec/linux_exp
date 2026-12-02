@@ -121,9 +121,9 @@ int ipc_sem_lookup(void)
 int ipc_send(struct Shared *shm, int semid, const struct Slot *in)
 {
     if (shm == NULL || in == NULL) { errno = EINVAL; return -1; }
-
+    
     if (sem_change(semid, SEM_FREE, -1) < 0) return -1;      /* 没空位 → 睡 */
-
+    //写入失败，信号量回滚
     if (ring_put(shm, in) < 0) {
         int saved = errno;
         (void)sem_change(semid, SEM_FREE, +1);               /* 还牌，别泄漏 */
