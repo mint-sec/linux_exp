@@ -116,6 +116,8 @@ int auth_login(struct conn_ctx *ctx, const char *user, const char *pass)
     char hash[65];
     int i;
     int matched = 0;
+    int is_admin = 0;
+    int rc;
 
     if (ctx == NULL || user == NULL || pass == NULL || user[0] == '\0') {
         return -1;
@@ -130,23 +132,41 @@ int auth_login(struct conn_ctx *ctx, const char *user, const char *pass)
             /* 教学实现：口令摘要直接比对。真实系统应由恒定时间比较 +
              * 带盐的 scrypt/argon2 取代，此处不追求抗侧信道。 */
             if (strcmp(g_users[i].hash, hash) == 0) {
-                ctx->logged_in = 1;
-                ctx->is_admin  = g_users[i].is_admin;
-                snprintf(ctx->user, sizeof ctx->user, "%s", g_users[i].name);
-                matched = 1;
+                matched  = 1;
+                is_admin = g_users[i].is_admin;
             }
             break;
         }
     }
     pthread_mutex_unlock(&g_user_mutex);
 
-    return matched ? 0 : -1;
+    if (!matched) {
+        return -1;
+    }
+
+    /* 会话唯一性：同一账号同一时刻只能有一个有效会话。
+     * 检查与登记在同一次加锁内完成，并发登录不会都通过。 */
+    rc = online_register(user, ctx->cid, ctx->peer);
+    if (rc == -1) {
+        return -2;                      /* 已在其他终端登录 */
+    }
+    if (rc != 0) {
+        return -3;                      /* 会话表满 */
+    }
+
+    ctx->logged_in = 1;
+    ctx->is_admin  = is_admin;
+    snprintf(ctx->user, sizeof ctx->user, "%s", user);
+    return 0;
 }
 
 void auth_logout(struct conn_ctx *ctx)
 {
     if (ctx == NULL) {
         return;
+    }
+    if (ctx->logged_in) {
+        online_release(ctx->user);      /* 主动登出立刻释放会话 */
     }
     ctx->logged_in = 0;
     ctx->is_admin  = 0;
@@ -158,6 +178,7 @@ void auth_logout(struct conn_ctx *ctx)
 static int cmd_login(struct conn_ctx *c, char **tok, int ntok)
 {
     char tail[160];
+    int rc;
 
     if (c->logged_in) {
         return exp6_reply_err(c, "ALREADY_LOGGED_IN", c->user);
@@ -169,7 +190,16 @@ static int cmd_login(struct conn_ctx *c, char **tok, int ntok)
         return exp6_reply_err(c, "BAD_REQUEST", "用户名或口令过长");
     }
 
-    if (auth_login(c, tok[1], tok[2]) != 0) {
+    rc = auth_login(c, tok[1], tok[2]);
+    if (rc == -2) {
+        log_event("连接 #%d %s 账号 %s 已在其他终端登录，拒绝重复登录",
+                  c->cid, c->peer, tok[1]);
+        return exp6_reply_err(c, "ALREADY_ONLINE", "该账号已在其他终端登录");
+    }
+    if (rc == -3) {
+        return exp6_reply_err(c, "SERVER_FULL", "会话表已满");
+    }
+    if (rc != 0) {
         log_event("连接 #%d %s 登录失败（用户名或口令错误，尝试用户=%s）",
                   c->cid, c->peer, tok[1]);
         return exp6_reply_err(c, "AUTH_FAILED", "用户名或密码错误");
