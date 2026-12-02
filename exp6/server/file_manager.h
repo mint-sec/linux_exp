@@ -17,6 +17,7 @@ struct file_meta {
     char     sha256[65];
     char     owner[EXP6_USER_MAX + 1];
     uint64_t mtime;
+    char     mime[EXP6_MIME_MAX + 1];      /* 如 image/png */
 };
 
 int  fm_init(const char *files_dir, const char *data_dir);
@@ -33,7 +34,11 @@ int  fm_path(uint32_t id, char *out, size_t cap);
 
 /* 登记新文件；同名已存在返回 -2。成功返回 0 并填 out。 */
 int  fm_add(const char *name, uint64_t size, const char *sha,
-            const char *owner, struct file_meta *out);
+            const char *owner, const char *mime, struct file_meta *out);
+
+/* 识别文件类型：魔数 > 扩展名 > 无 NUL 视为文本 > octet-stream。
+ * path 可为 NULL（此时只看扩展名）。返回值是静态字符串，不需要释放。 */
+const char *fm_detect_mime(const char *path, const char *name);
 
 /* 删除；无权限返回 -2，不存在返回 -1。成功返回 0 并填 out。 */
 int  fm_delete(const char *name, const char *user, int is_admin,

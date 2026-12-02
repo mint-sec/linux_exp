@@ -335,8 +335,9 @@ def t_c1():
 
     c = login("user1", "123456")
     try:
-        assert c.call_ok("QUERY\t%s" % name_a).endswith(sha(payload_a))
-        assert c.call_ok("QUERY\t%s" % name_b).endswith(sha(payload_b))
+        # QUERY 行现在是 8 个字段（末尾多了 mime），不能再用 endswith
+        assert sha(payload_a) in c.call_ok("QUERY\t%s" % name_a)
+        assert sha(payload_b) in c.call_ok("QUERY\t%s" % name_b)
     finally:
         c.close()
     return "2MB 与 3MB 并发上传，两个文件摘要均与服务端记录一致"

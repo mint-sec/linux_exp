@@ -143,8 +143,8 @@ UTF-8 文本，制表符分隔，`CMD<TAB>字段...`。
 
 ```
 LOGIN      -> OK  WELCOME <user> <role>
-LIST       -> OK  COUNT <n>          随后 n 帧  FILE <id> <name> <size> <owner> <mtime> <sha256>
-QUERY      -> OK  FILE <id> <name> <size> <owner> <mtime> <sha256>
+LIST       -> OK  COUNT <n>          随后 n 帧  FILE <id> <name> <size> <owner> <mtime> <sha256> <mime>
+QUERY      -> OK  FILE <id> <name> <size> <owner> <mtime> <sha256> <mime>
 UPLOAD     -> OK  <tid>             随后若干 FILE_DATA 帧
 UPLOAD_FINISH(tid) -> OK STORED <name> <size> <sha256>
 DOWNLOAD   -> OK  <tid> <size> <sha256>  随后若干 FILE_DATA 帧，再 CONTROL_RESP TRANSFER_END <tid>
@@ -154,12 +154,14 @@ DELETE     -> OK  DELETED <name>
 LOGOUT     -> OK  BYE
 EXIT       -> OK  BYE（随后服务端关闭连接）
 PING       -> OK  PONG
+KEEPALIVE  -> （无应答，仅刷新服务端 recv 计时器）
 ```
 
 错误码：`AUTH_FAILED` `ALREADY_LOGGED_IN` `NOT_LOGGED_IN` `BAD_REQUEST` `BAD_NAME`
 `UNKNOWN_CMD` `NO_SUCH_FILE` `EXISTS` `PERM_DENIED` `CHECKSUM_MISMATCH`
 `SIZE_MISMATCH` `BAD_OFFSET` `BAD_TRANSFER` `IO_ERROR` `SERVER_FULL` `BAD_TYPE`
 `ALREADY_ONLINE`（同一账号已在其他终端登录）
+`TOO_LARGE`（超过单文件 4 GiB 上限）
 
 ### 5.4 GUI 桥接协议
 
@@ -176,6 +178,32 @@ ERR      <code> <msg>           失败（终止行）
 
 一条命令必然以恰好一个 `OK` 或 `ERR` 行结束。
 
+### 5.5 文件元数据与类型
+
+服务端为每个文件保存 7 个字段，落盘在 `data/files.txt`：
+
+```
+id <TAB> name <TAB> size <TAB> sha256 <TAB> owner <TAB> mtime <TAB> mime
+```
+
+文件类型 `mime` 在上传提交时确定，识别分三级，**优先级从高到低**：
+
+| 级别 | 依据 | 说明 |
+|---|---|---|
+| 1 | 魔数嗅探 | 读文件头 512 字节，覆盖 PNG/JPEG/GIF/BMP/PDF/ZIP/GZIP/ELF/XZ/SQLite/PE/WAV/MP4/OGG/MP3 |
+| 2 | 扩展名映射 | 文本类没有魔数，只能靠名字（md/json/xml/py/c/sh/...） |
+| 3 | 无 NUL 字节 | 连扩展名都没有的纯文本也能认成 `text/plain` |
+| 兜底 | — | `application/octet-stream` |
+
+**为什么魔数优先**：把 `a.png` 改名成 `a.txt` 骗不过识别（已测）。
+反过来，真实 PNG 被命名成 `a.dat` 也能靠魔数认出来。
+
+**已知取舍**：一个纯文本文件如果命名为 `.png`，会被识别成 `image/png`——
+无魔数时信任扩展名。这是有意选择，见 `docs/analysis.md`。
+
+**向后兼容**：元数据从 6 列扩到 7 列时，载入器仍接受 6 列的旧记录，
+并按魔数/扩展名补出 `mime`，不会因为升级丢掉历史文件。
+
 ## 六、服务端设计要点
 
 - **连接模型**：一个进程、一个 `accept` 主线程、每连接一个 `pthread` Worker，立即 `detach`。
@@ -189,8 +217,10 @@ ERR      <code> <msg>           失败（终止行）
 - **上传提交**：写 `files/.tmp_<cid>_<tid>.part`，完成后对**已落盘内容**重算 SHA-256，
   与客户端声明比对，通过才登记元数据并 `rename` 到最终路径（同目录 rename 原子）。
   任何失败或断连都会删除临时文件；启动时还会清理上次遗留的 `.tmp_*`。
-- **超时**：接受连接后设置 `SO_RCVTIMEO`/`SO_SNDTIMEO` = 300 秒；
+- **超时与心跳**：接受连接后设置 `SO_RCVTIMEO`/`SO_SNDTIMEO` = 60 秒；
   同时开启 `TCP_NODELAY`，避免 10 字节帧头被 Nagle 拖延。
+  客户端每 20 秒发一次 `KEEPALIVE` 保活，服务端收到后**只刷新计时器、不回包**。
+  这样客户端被强杀时，账号最多占用 60 秒就能在别处重新登录。
 
 ## 七、安全相关说明
 
@@ -221,6 +251,8 @@ make test-all    # 协议测试 + 18 项验收测试
 ## 九、已知限制
 
 1. **不支持断点续传**：按任务书要求，FILE_DATA 的 offset 必须严格连续。
+0. **单账号单会话**：同一账号同一时刻只能有一个有效会话，
+   第二个终端登录会被拒 `ALREADY_ONLINE`。客户端靠心跳在 60 秒内释放会话。
 2. **同名文件不允许覆盖**：再次上传同名文件返回 `EXISTS`。
 3. **未实现 IPv6**：`getaddrinfo` 调用限制了 `AF_INET`。
 4. **依赖 Linux 的 `MSG_NOSIGNAL`**：为纯 POSIX 移植需改为进程级 `signal(SIGPIPE, SIG_IGN)`。

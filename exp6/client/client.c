@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <netdb.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -93,9 +94,78 @@ void cl_out(struct client *c, const char *fmt, ...)
     fflush(stdout);
 }
 
+/* ------------------------------------------------------------
+ * 发送锁
+ *
+ * 心跳线程和主线程会同时往同一个 socket 写。而一帧是分两次 send
+ * 发出去的（10 字节帧头 + 载荷），如果锁只包住单次 send，心跳帧
+ * 就可能插在帧头和载荷之间，字节流当场损坏。
+ * 所以锁必须包住整个 exp6_send_frame 调用。
+ * ------------------------------------------------------------ */
+static pthread_mutex_t g_tx_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+int cl_tx_frame(struct client *c, uint16_t type, const void *payload, uint32_t len)
+{
+    int rc;
+
+    pthread_mutex_lock(&g_tx_mutex);
+    rc = exp6_send_frame(c->fd, type, payload, len);
+    pthread_mutex_unlock(&g_tx_mutex);
+    return rc;
+}
+
 int cl_send_ctrl(struct client *c, const char *cmd)
 {
-    return exp6_send_frame(c->fd, EXP6_PKT_CONTROL_REQ, cmd, (uint32_t)strlen(cmd));
+    return cl_tx_frame(c, EXP6_PKT_CONTROL_REQ, cmd, (uint32_t)strlen(cmd));
+}
+
+/* ------------------------------------------------------------
+ * 心跳线程
+ *
+ * 每 EXP6_KEEPALIVE_S 秒发一个 KEEPALIVE 帧。服务端收到后不回复，
+ * 只刷新 recv 计时器。这样连接空闲时不会被 60 秒超时断开，
+ * 而真正死掉的连接又能在 60 秒内被服务端回收。
+ *
+ * 退出用标志位而不是 pthread_cancel：线程可能正持着发送锁，
+ * 强行取消会留下死锁。
+ * ------------------------------------------------------------ */
+static void *keepalive_main(void *arg)
+{
+    struct client *c = (struct client *)arg;
+
+    while (c->hb_running) {
+        int i;
+        /* 每 100ms 检查一次退出标志，最多等 EXP6_KEEPALIVE_S 秒 */
+        for (i = 0; i < EXP6_KEEPALIVE_S * 10 && c->hb_running; i++) {
+            usleep(100000);
+        }
+        if (!c->hb_running) {
+            break;
+        }
+        if (cl_tx_frame(c, EXP6_PKT_CONTROL_REQ, "KEEPALIVE", 9) != EXP6_OK) {
+            break;
+        }
+    }
+    return NULL;
+}
+
+int cl_start_keepalive(struct client *c)
+{
+    c->hb_running = 1;
+    if (pthread_create(&c->hb_tid, NULL, keepalive_main, c) != 0) {
+        c->hb_running = 0;
+        return -1;
+    }
+    return 0;
+}
+
+void cl_stop_keepalive(struct client *c)
+{
+    if (!c->hb_running) {
+        return;
+    }
+    c->hb_running = 0;
+    (void)pthread_join(c->hb_tid, NULL);
 }
 
 int cl_recv_payload(struct client *c, uint16_t *type, char *resp, size_t cap)
@@ -259,9 +329,10 @@ static int do_list(struct client *c, char **tok, int n)
     count = atoi(resp + 9);
 
     if (!c->bridge) {
-        printf("%-4s %-28s %12s  %-10s %s\n",
-               "ID", "名称", "字节数", "属主", "SHA-256");
-        printf("--------------------------------------------------------------------------\n");
+        printf("%-4s %-24s %10s  %-20s %-9s %-14s %s\n",
+               "ID", "名称", "字节数", "类型", "属主", "SHA-256", "修改时间");
+        printf("--------------------------------------------------------------------------"
+               "------------------\n");
     }
 
     for (i = 0; i < count; i++) {
@@ -272,13 +343,15 @@ static int do_list(struct client *c, char **tok, int n)
         char owner[CL_USER_MAX + 1] = "";
         unsigned long long mtime = 0;
         char sha[65] = "";
+        char mime[EXP6_MIME_MAX + 1] = "";
 
         if (cl_recv_payload(c, &type, row, sizeof row) != EXP6_OK) {
             report_net_err(c, EXP6_ERR_IO);
             return 0;
         }
-        if (sscanf(row, "FILE\t%u\t%200[^\t]\t%llu\t%64[^\t]\t%llu\t%64s",
-                   &id, name, &size, owner, &mtime, sha) != 6) {
+        if (sscanf(row,
+                   "FILE\t%u\t%200[^\t]\t%llu\t%64[^\t]\t%llu\t%64[^\t]\t%63s",
+                   &id, name, &size, owner, &mtime, sha, mime) != 7) {
             continue;
         }
         if (c->bridge) {
@@ -289,15 +362,16 @@ static int do_list(struct client *c, char **tok, int n)
             struct tm tmv;
             localtime_r(&t, &tmv);
             strftime(ts, sizeof ts, "%m-%d %H:%M", &tmv);
-            printf("%-4u %-28s %12llu  %-10s %.16s…  %s\n",
-                   id, name, size, owner, sha, ts);
+            printf("%-4u %-24s %10llu  %-20s %-9s %.12s…  %s\n",
+                   id, name, size, mime, owner, sha, ts);
         }
     }
 
     if (c->bridge) {
         cl_out(c, "OK\tCOUNT\t%d", count);
     } else {
-        printf("--------------------------------------------------------------------------\n");
+        printf("--------------------------------------------------------------------------"
+               "------------------\n");
         printf("共 %d 个文件\n", count);
         fflush(stdout);
     }
