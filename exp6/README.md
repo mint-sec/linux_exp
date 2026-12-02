@@ -192,7 +192,7 @@ id <TAB> name <TAB> size <TAB> sha256 <TAB> owner <TAB> mtime <TAB> mime
 |---|---|---|
 | 1 | 魔数嗅探 | 读文件头 512 字节，覆盖 PNG/JPEG/GIF/BMP/PDF/ZIP/GZIP/ELF/XZ/SQLite/PE/WAV/MP4/OGG/MP3 |
 | 2 | 扩展名映射 | 文本类没有魔数，只能靠名字（md/json/xml/py/c/sh/...） |
-| 3 | 无 NUL 字节 | 连扩展名都没有的纯文本也能认成 `text/plain` |
+| 3 | 文本占比 | 不合格字节 ≤5% 视为文本；连扩展名都没有的纯文本也能认出来 |
 | 兜底 | — | `application/octet-stream` |
 
 **为什么魔数优先**：把 `a.png` 改名成 `a.txt` 骗不过识别（已测）。

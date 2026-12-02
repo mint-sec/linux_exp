@@ -174,6 +174,18 @@ def main():
     check(query_mime(c, "spoof2_%s.bin" % RUN) == "image/jpeg",
           "真实 JPEG 改名成 .bin -> 仍识别为 image/jpeg")
 
+    print("\n=== 3.5 随机二进制不能被误判成文本 ===")
+    # 回归用：这是实测踩到的缺陷。随机数据前 512 字节里常没有 NUL，
+    # 早期只判 NUL 的启发式会把它当文本。
+    rand = bytes(range(256)) * 4          # 确定性构造，覆盖全部字节值
+    upload(c, "rand_%s.bin" % RUN, rand)
+    check(query_mime(c, "rand_%s.bin" % RUN) == "application/octet-stream",
+          "含全部字节值的二进制 -> application/octet-stream")
+
+    upload(c, "randnoext_%s" % RUN, rand)
+    check(query_mime(c, "randnoext_%s" % RUN) == "application/octet-stream",
+          "无扩展名的二进制 -> application/octet-stream（不靠扩展名也不误判）")
+
     print("\n=== 4. 已知局限（记录，不算缺陷）===")
     upload(c, "fake_%s.png" % RUN, TEXT)
     got = query_mime(c, "fake_%s.png" % RUN)

@@ -115,6 +115,19 @@ static const char *mime_from_ext(const char *name)
         {"gz",  "application/gzip"},  {"xz",  "application/x-xz"},
         {"tar", "application/x-tar"}, {"mp4", "video/mp4"},
         {"mp3", "audio/mpeg"},
+        /* 常见二进制后缀：显式映射，避免落到下面的文本启发式 */
+        {"bin", "application/octet-stream"},
+        {"dat", "application/octet-stream"},
+        {"img", "application/octet-stream"},
+        {"so",  "application/x-sharedlib"},
+        {"o",   "application/x-object"},
+        {"a",   "application/x-archive"},
+        {"exe", "application/x-msdownload"},
+        {"dll", "application/x-msdownload"},
+        {"7z",  "application/x-7z-compressed"},
+        {"rar", "application/vnd.rar"},
+        {"deb", "application/vnd.debian.binary-package"},
+        {"wasm","application/wasm"},
         {NULL, NULL}
     };
     const char *dot;
@@ -153,8 +166,8 @@ const char *fm_detect_mime(const char *path, const char *name)
     const char *m;
     ssize_t n = 0;
     ssize_t i;
+    size_t bad;
     int fd;
-    int text;
 
     if (path != NULL) {
         fd = open(path, O_RDONLY);
@@ -178,14 +191,24 @@ const char *fm_detect_mime(const char *path, const char *name)
         return m;
     }
 
-    text = (n > 0) ? 1 : 0;
+    /* 没有魔数也没有认识的扩展名：判断是不是纯文本。
+     *
+     * 只排除 NUL 是不够的：随机二进制里，512 字节中一个 NUL 都没有的
+     * 概率约为 (255/256)^512 ≈ 13%，会被误判成文本（实测踩到过）。
+     * 所以改为看「不合格字节」的占比：可打印 ASCII、常见空白、
+     * 以及 UTF-8 高位字节算合格；不合格超过 5% 就判为二进制。
+     * 随机数据的不合格率约 11%，稳定超过阈值。 */
+    bad = 0;
     for (i = 0; i < n; i++) {
-        if (buf[i] == 0x00) {
-            text = 0;
-            break;
+        unsigned char ch = buf[i];
+        int okch = (ch >= 0x20 && ch <= 0x7E)
+                || ch == 0x09 || ch == 0x0A || ch == 0x0D
+                || ch >= 0x80;
+        if (!okch) {
+            bad++;
         }
     }
-    if (text) {
+    if (n > 0 && bad * 20 <= (size_t)n) {
         return "text/plain";
     }
     return "application/octet-stream";
