@@ -43,11 +43,24 @@
 #define EXP6_FILE_OFF_DATALEN  12u
 #define EXP6_FILE_MAX_DATA     32768u     /* 单块最大字节数 */
 
+/* 文件类型（MIME）字段最大长度 */
+#define EXP6_MIME_MAX          63u
+
 /* 文件名字段的最大长度（两端共同遵守） */
 #define EXP6_NAME_MAX          200u
 
-/* 单次 send/recv 的套接字超时（秒），两端一致 */
-#define EXP6_IO_TIMEOUT_S      300
+/* 单文件大小上限：超过此值的上传在开始前就被拒绝，
+ * 防止一个客户端声明 10TB 就把磁盘占满。 */
+#define EXP6_MAX_FILE_SIZE  (4ULL * 1024ULL * 1024ULL * 1024ULL)
+
+/* 单次 send/recv 的套接字超时（秒），两端一致。
+ * 配合下面的心跳使用：客户端每 20 秒发一次 KEEPALIVE，
+ * 服务端 60 秒收不到任何帧就断开并释放会话。
+ * 这样客户端被强杀后，账号最多占用 60 秒（原来是 300 秒）。 */
+#define EXP6_IO_TIMEOUT_S      60
+
+/* 客户端心跳间隔（秒）。必须明显小于 EXP6_IO_TIMEOUT_S */
+#define EXP6_KEEPALIVE_S       20
 
 /* 控制消息的字段分隔符（UTF-8 制表符） */
 #define EXP6_FIELD_SEP         '\t'

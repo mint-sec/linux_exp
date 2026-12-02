@@ -8,6 +8,7 @@
 #include "server.h"
 #include "auth.h"
 #include "storage.h"
+#include "transfer.h"
 #include "logger.h"
 
 #define EXP6_MAX_USERS 32
@@ -222,6 +223,9 @@ static int cmd_logout(struct conn_ctx *c, char **tok, int ntok)
         return exp6_reply_err(c, "NOT_LOGGED_IN", "尚未登录");
     }
     log_event("连接 #%d %s 用户 %s 注销", c->cid, c->peer, c->user);
+    /* 必须先清理未完成的传输：否则这条连接会一直卡在
+     * “已有未完成的上传”，之后无法再发起任何上传。 */
+    exp6_transfer_abort(c);
     auth_logout(c);
     return exp6_reply_ok(c, "BYE");
 }

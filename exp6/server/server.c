@@ -216,7 +216,21 @@ static int cmd_exit(struct conn_ctx *c, char **tok, int ntok)
     return EXP6_CMD_CLOSE;
 }
 
+/* 心跳：客户端定期发来，服务端只刷新 recv 计时器，不回任何帧。
+ *
+ * 为什么不能复用 PING：PING 必回 PONG，而客户端在上传期间根本不读
+ * socket，PONG 会堆在接收缓冲区，上传结束时被当成 UPLOAD_FINISH 的
+ * 应答读走，整个会话随即错位。所以心跳必须是单向无应答的。 */
+static int cmd_keepalive(struct conn_ctx *c, char **tok, int ntok)
+{
+    (void)c;
+    (void)tok;
+    (void)ntok;
+    return 0;
+}
+
 const struct cmd_entry exp6_core_cmds[] = {
+    { "KEEPALIVE", cmd_keepalive },
     { "PING", cmd_ping },
     { "EXIT", cmd_exit },
     { NULL,   NULL     }

@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <pthread.h>
 
 #include "protocol_defs.h"
 
@@ -18,13 +19,23 @@ struct client {
     int            is_admin;
     char           user[CL_USER_MAX + 1];
     int            bridge;      /* 1 = GUI 桥接模式：输出机器可读文本 */
+    pthread_t      hb_tid;      /* 心跳线程 */
+    int            hb_running;
 };
 
 int  cl_connect(struct client *c, const char *host, unsigned short port);
 void cl_close(struct client *c);
 
+/* 所有发送的唯一入口：内部加发送锁，保证帧不会交错
+ * （心跳线程和主线程会同时写同一个 socket）。 */
+int cl_tx_frame(struct client *c, uint16_t type, const void *payload, uint32_t len);
+
 /* 发送一条控制请求 */
 int cl_send_ctrl(struct client *c, const char *cmd);
+
+/* 心跳：连接建立后启动，退出前停止 */
+int  cl_start_keepalive(struct client *c);
+void cl_stop_keepalive(struct client *c);
 
 /* 接收一帧并取出载荷（已补 '\0'） */
 int cl_recv_payload(struct client *c, uint16_t *type, char *resp, size_t cap);

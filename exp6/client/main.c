@@ -41,6 +41,12 @@ int main(int argc, char **argv)
     if (cl_connect(&c, host, port) != 0) {
         return EXIT_FAILURE;
     }
+    /* 连接一建立就开心跳：GUI 可能长时间无人操作，
+     * 没有心跳会被服务端的 60 秒空闲超时踢掉 */
+    if (cl_start_keepalive(&c) != 0) {
+        fprintf(stderr, "警告：心跳线程启动失败，空闲 %d 秒后连接会被服务端断开\n",
+                EXP6_IO_TIMEOUT_S);
+    }
 
     if (c.bridge) {
         /* 行缓冲：Python 侧 fgets 才能及时拿到每一行 */
@@ -74,6 +80,7 @@ int main(int argc, char **argv)
         }
     }
 
+    cl_stop_keepalive(&c);
     cl_close(&c);
     if (!c.bridge) {
         printf("已断开连接\n");

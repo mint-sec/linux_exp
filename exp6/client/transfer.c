@@ -151,8 +151,8 @@ int cl_upload(struct client *c, const char *local, const char *remote)
         exp6_put_u32(buf + EXP6_FILE_OFF_DATALEN, (uint32_t)n);
 
         /* 文件内容原样作为二进制字节发出，全程不经过任何字符串函数 */
-        if (exp6_send_frame(c->fd, EXP6_PKT_FILE_DATA, buf,
-                            (uint32_t)(EXP6_FILE_HDR_LEN + n)) != EXP6_OK) {
+        if (cl_tx_frame(c, EXP6_PKT_FILE_DATA, buf,
+                        (uint32_t)(EXP6_FILE_HDR_LEN + n)) != EXP6_OK) {
             t_err(c, "NETWORK", "发送文件数据失败");
             rc = -1;
             break;

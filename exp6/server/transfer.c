@@ -88,6 +88,16 @@ static void upload_abort(struct conn_ctx *c)
     c->up_got_size = 0;
 }
 
+/* 供 LOGOUT 等模块调用：清理未完成的上传与下载状态 */
+void exp6_transfer_abort(struct conn_ctx *c)
+{
+    if (c == NULL) {
+        return;
+    }
+    upload_abort(c);
+    c->down_tid = 0;
+}
+
 /* ---------------- 上传 ---------------- */
 
 static int cmd_upload(struct conn_ctx *c, char **tok, int ntok)
@@ -123,7 +133,26 @@ static int cmd_upload(struct conn_ctx *c, char **tok, int ntok)
         }
     }
 
-    size = strtoull(tok[2], NULL, 10);
+    /* 严格校验大小字段。
+     * strtoull 的坑：对 "abc" 返回 0 且不置错，对 "10xyz" 只解析到 10，
+     * 对 "-5" 会回绕成一个极大的无符号数。三种都必须拒绝。 */
+    if (tok[2][0] == '-') {
+        return exp6_reply_err(c, "BAD_REQUEST", "大小不能为负数");
+    }
+    {
+        char *end = NULL;
+        errno = 0;
+        size = strtoull(tok[2], &end, 10);
+        if (end == NULL || *end != '\0' || errno == ERANGE) {
+            return exp6_reply_err(c, "BAD_REQUEST", "大小必须是十进制整数");
+        }
+    }
+    if (size > EXP6_MAX_FILE_SIZE) {
+        char d[96];
+        snprintf(d, sizeof d, "单文件上限 %llu 字节",
+                 (unsigned long long)EXP6_MAX_FILE_SIZE);
+        return exp6_reply_err(c, "TOO_LARGE", d);
+    }
     if (fm_lookup(tok[1], &exist) == 0) {
         return exp6_reply_err(c, "EXISTS", "同名文件已存在，不允许覆盖");
     }
@@ -256,7 +285,9 @@ static int cmd_upload_finish(struct conn_ctx *c, char **tok, int ntok)
         return exp6_reply_err(c, "CHECKSUM_MISMATCH", "文件摘要与声明不一致");
     }
 
-    rc = fm_add(c->up_name, c->up_expect_size, got_sha, c->user, &rec);
+    /* 类型在提交时确定：临时文件已在磁盘上，读文件头即可 */
+    rc = fm_add(c->up_name, c->up_expect_size, got_sha, c->user,
+                fm_detect_mime(c->up_tmp, c->up_name), &rec);
     if (rc == -2) {
         upload_abort(c);
         return exp6_reply_err(c, "EXISTS", "同名文件已存在，不允许覆盖");
